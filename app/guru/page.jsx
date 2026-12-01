@@ -2,7 +2,8 @@
 import { useMemo, useState, useEffect } from "react";
 import { useRouter } from "next/navigation";
 import { getIndonesiaDateParts, TodayDate } from "../DateLabels";
-import { TeacherAssessmentManager, TeacherJournalManager, TeacherQuizManager, TeacherResourceManager, TeacherTargetsManager } from "./TeacherModules";
+import { TeacherAssessmentManager, TeacherJournalManager, TeacherResourceManager, TeacherTargetsManager } from "./TeacherModules";
+import { TeacherQuizManager } from "./TeacherQuizManager";
 import {
   ArrowDownRight, ArrowRight, ArrowUpRight, BookOpen, CalendarDays,
   Check, CheckCircle2, ChevronDown, ChevronLeft, ChevronRight, CircleHelp,

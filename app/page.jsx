@@ -133,7 +133,7 @@ export default function LoginPage() {
                 <input
                   value={username}
                   onChange={e => setUsername(e.target.value)}
-                  placeholder={role === "Siswa" ? "contoh: ahmad" : "contoh: bu.rina"}
+          placeholder="Username"
                   required
                 />
               </div>

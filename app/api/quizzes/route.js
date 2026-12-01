@@ -5,7 +5,7 @@ import { normalizeClass } from "../../../lib/classes";
 function hideAnswerKey(quiz) {
   return {
     ...quiz,
-    questions: (quiz.questions || []).map(({ prompt, options }) => ({ prompt, options })),
+    questions: (quiz.questions || []).map(({ prompt, options, type }) => ({ prompt, options, type: type || "multiple_choice" })),
   };
 }
 
@@ -23,7 +23,7 @@ export async function GET(req) {
 
     if (teacher) {
       const results = await unwrap(
-        supabase.from("quiz_results").select("id, quiz_id, student_username, score, created_at").order("created_at", { ascending: false })
+        supabase.from("quiz_results").select("id, quiz_id, student_username, answers, score, created_at").order("created_at", { ascending: false })
       );
       const usernames = [...new Set(results.map((result) => result.student_username).filter(Boolean))];
       const students = usernames.length
@@ -36,11 +36,17 @@ export async function GET(req) {
         quizzes,
         results: results.map((result) => {
           const student = studentByUsername.get(result.student_username.toLowerCase());
+          const quiz = quizById.get(result.quiz_id);
+          const questionType = quiz?.questions?.[0]?.type === "essay" ? "essay" : "multiple_choice";
           return {
             ...result,
-            quiz_title: quizById.get(result.quiz_id)?.title || "Kuis dihapus",
+            quiz_title: quiz?.title || "Kuis dihapus",
             student_name: student?.name || result.student_username,
             cls: normalizeClass(student?.cls),
+            question_type: questionType,
+            essay_answer: questionType === "essay" ? result.answers?.response || "" : "",
+            is_graded: questionType === "essay" ? Boolean(result.answers?.graded) : true,
+            feedback: questionType === "essay" ? result.answers?.feedback || "" : "",
           };
         }),
       });
@@ -48,7 +54,7 @@ export async function GET(req) {
 
     if (!username) return NextResponse.json({ ok: true, quizzes });
     const results = await unwrap(
-      supabase.from("quiz_results").select("quiz_id, created_at").ilike("student_username", username)
+      supabase.from("quiz_results").select("quiz_id, answers, score, created_at").ilike("student_username", username)
     );
     return NextResponse.json({ ok: true, quizzes, results });
   } catch (err) {
@@ -63,15 +69,31 @@ export async function POST(req) {
     if (body.action === "submit") {
       const username = normalizeUsername(body.username);
       const quizId = Number(body.quiz_id);
-      const answers = Array.isArray(body.answers) ? body.answers.map((value) => Number(value)) : [];
       const quiz = await unwrap(
         supabase.from("quizzes").select("id, questions").eq("id", quizId).eq("is_published", true).maybeSingle()
       );
       if (!username || !quiz) return NextResponse.json({ ok: false, error: "Kuis tidak tersedia." }, { status: 404 });
       const questions = quiz.questions || [];
-      if (answers.length !== questions.length) return NextResponse.json({ ok: false, error: "Jawab semua pertanyaan kuis." }, { status: 400 });
-      const correct = questions.filter((question, index) => Number(question.answerIndex) === answers[index]).length;
-      const score = questions.length ? Math.round((correct / questions.length) * 100) : 0;
+      if (!questions.length) return NextResponse.json({ ok: false, error: "Kuis ini belum memiliki pertanyaan." }, { status: 400 });
+      const essay = questions.some((question) => question.type === "essay");
+      if (essay && questions.some((question) => question.type !== "essay")) {
+        return NextResponse.json({ ok: false, error: "Jenis soal uraian dan pilihan ganda harus dipisah dalam kuis berbeda." }, { status: 400 });
+      }
+      let answers;
+      let score;
+      if (essay) {
+        const response = String(body.answers ?? "").trim();
+        if (!response) return NextResponse.json({ ok: false, error: "Isi jawaban uraian sebelum mengirim." }, { status: 400 });
+        answers = { type: "essay", response, graded: false, feedback: "" };
+        score = 0;
+      } else {
+        answers = Array.isArray(body.answers) ? body.answers.map((value) => Number(value)) : [];
+        if (answers.length !== questions.length || questions.some((question, index) => !Number.isInteger(answers[index]) || answers[index] < 0 || answers[index] >= (question.options || []).length)) {
+          return NextResponse.json({ ok: false, error: "Jawab semua pertanyaan kuis." }, { status: 400 });
+        }
+        const correct = questions.filter((question, index) => Number(question.answerIndex) === answers[index]).length;
+        score = Math.round((correct / questions.length) * 100);
+      }
       const inserted = await supabase.from("quiz_results")
         .insert({ quiz_id: quizId, student_username: username, answers, score })
         .select("quiz_id, created_at")
@@ -85,8 +107,13 @@ export async function POST(req) {
 
     const title = String(body.title || "").trim();
     const questions = Array.isArray(body.questions) ? body.questions.slice(0, 20) : [];
-    if (!title || questions.length === 0 || questions.some((question) => !question.prompt || !Array.isArray(question.options) || question.options.length < 2 || !Number.isInteger(Number(question.answerIndex)))) {
-      return NextResponse.json({ ok: false, error: "Judul dan pertanyaan kuis yang valid wajib diisi." }, { status: 400 });
+    const validQuestion = (question) => {
+      if (!String(question?.prompt || "").trim()) return false;
+      if (question.type === "essay") return !question.options && question.answerIndex === undefined;
+      return (!question.type || question.type === "multiple_choice") && Array.isArray(question.options) && question.options.length >= 2 && Number.isInteger(Number(question.answerIndex)) && Number(question.answerIndex) >= 0 && Number(question.answerIndex) < question.options.length && question.options.every((option) => String(option || "").trim());
+    };
+    if (!title || questions.length === 0 || questions.some((question) => !validQuestion(question)) || new Set(questions.map((question) => question.type || "multiple_choice")).size > 1) {
+      return NextResponse.json({ ok: false, error: "Lengkapi judul dan isi soal sesuai jenis kuis yang dipilih." }, { status: 400 });
     }
     const quiz = await unwrap(
       supabase.from("quizzes")
