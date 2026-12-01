@@ -1,0 +1,2 @@
+-- Canonical Supabase schema is versioned in supabase/migrations.
+-- Apply missing migrations with: npm run db:apply:supabase

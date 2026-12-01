@@ -1,0 +1,8 @@
+node_modules/
+.next/
+.next-verify/
+.next-supabase-verify/
+.env
+.env.local
+.env*.local
+*.log
