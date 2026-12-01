@@ -106,17 +106,24 @@ export async function POST(req) {
     if (!complete) return NextResponse.json({ ok: false, error: "Jawab seluruh pertanyaan sebelum menyimpan." }, { status: 400 });
     if (settings.get("self_assessment_open") === "false") return NextResponse.json({ ok: false, error: "Self-assessment sedang ditutup oleh Guru BK." }, { status: 403 });
 
-    const prior = await unwrap(supabase.from("self_assessments").select("id")
-      .ilike("student_username", username).limit(1));
-    if (prior.length) {
+    const priorRows = await unwrap(supabase.from("self_assessments").select("id, answers")
+      .ilike("student_username", username).order("created_at", { ascending: false }).limit(1));
+    const prior = priorRows[0];
+    const priorComplete = Array.isArray(prior?.answers) && questions.every((_, index) => {
+      const value = prior.answers[index];
+      return value !== null && value !== undefined && value !== "" &&
+        Number.isInteger(Number(value)) && Number(value) >= 0 && Number(value) <= 3;
+    });
+    if (prior && priorComplete) {
       return NextResponse.json({ ok: false, error: "Self-assessment hanya dapat diisi satu kali." }, { status: 409 });
     }
 
     const answers = rawAnswers.map(Number);
     const score = Math.round((answers.reduce((sum, answer) => sum + answer, 0) / (answers.length * 3)) * 100);
-    const assessment = await unwrap(supabase.from("self_assessments")
-      .insert({ student_username: username, answers, score })
-      .select("id, answers, score, created_at").single());
+    const query = prior
+      ? supabase.from("self_assessments").update({ answers, score }).eq("id", prior.id)
+      : supabase.from("self_assessments").insert({ student_username: username, answers, score });
+    const assessment = await unwrap(query.select("id, answers, score, created_at").single());
     return NextResponse.json({ ok: true, assessment }, { status: 201 });
   } catch (err) {
     if (err.code === "23505") {
